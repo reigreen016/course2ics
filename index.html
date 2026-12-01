@@ -75,7 +75,12 @@ main { padding: 22px 0 28px; }
 .upload-icon::before { position: absolute; content: ""; width: 6px; height: 6px; border-top: 1.5px solid currentColor; border-left: 1.5px solid currentColor; transform: rotate(45deg); left: 3.5px; top: -1px; }
 .upload-icon::after { position: absolute; content: ""; width: 1.5px; height: 10px; background: currentColor; left: 6.5px; top: -2px; }
 .drop { min-height: 163px; border: 1px dashed #7f9db6; background: #f6f9fc; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 16px; text-align: center; }
+.drop.ready { border-style: solid; background: var(--pale); }
 .drop.active { background: #e0edf7; border-color: var(--blue); }
+.upload-prompt { display: grid; gap: 7px; }
+.drop .status { width: 100%; margin-top: 0; }
+.drop .status:empty { position: absolute; width: 1px; }
+.drop.ready .status { font-weight: 550; }
 .drop strong { font-size: .9375rem; font-weight: 550; }
 .drop-note { font-size: .875rem; color: var(--muted); }
 .action { border: 1px solid transparent; border-radius: 4px; font-weight: 500; padding: 9px 16px; min-height: 44px; line-height: 1.35; font-size: .875rem; }
@@ -201,11 +206,14 @@ SOFTWARE.
     <section class="card" id="convert" aria-labelledby="upload-title">
       <div class="card-heading"><span class="square" aria-hidden="true"><span class="upload-icon"></span></span><h2 id="upload-title"><span data-university="hiroshima" data-en="Load registration CSV">履修CSVを読み込む</span><span data-university="kindai" data-en="Load registration workbook" hidden>履修時間割のExcelを読み込む</span></h2></div>
       <div class="drop" id="drop">
-        <strong data-university="hiroshima" data-en="Drop your CSV here">CSVファイルをここにドロップ</strong>
-        <strong data-university="kindai" data-en="Drop your Excel file here" hidden>Excelファイル（.xlsx）をここにドロップ</strong>
-        <span class="drop-note" data-en="Or choose a file">またはファイルを選択してください</span>
+        <div class="upload-prompt" id="upload-prompt">
+          <strong data-university="hiroshima" data-en="Drop your CSV here">CSVファイルをここにドロップ</strong>
+          <strong data-university="kindai" data-en="Drop your Excel file here" hidden>Excelファイル（.xlsx）をここにドロップ</strong>
+          <span class="drop-note" data-en="Or choose a file">またはファイルを選択してください</span>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
         <input type="file" id="file" accept=".csv,text/csv" hidden>
-        <button type="button" class="action secondary" id="choose"><span data-university="hiroshima" data-en="Choose CSV">CSVを選択</span><span data-university="kindai" data-en="Choose Excel file" hidden>Excelを選択</span></button>
+        <button type="button" class="action secondary" id="choose">CSVを選択</button>
       </div>
       <div class="actions">
         <small data-en="Your file is processed in this browser.">ファイルはブラウザー内で処理されます。</small>
@@ -214,7 +222,6 @@ SOFTWARE.
           <button type="button" class="action primary" id="download" data-en="Download .ics" disabled>.ics をダウンロード</button>
         </div>
       </div>
-      <p class="status" id="status" role="status" aria-live="polite" hidden></p>
     </section>
     <section class="card calendar-panel" id="exam-periods" aria-labelledby="term-title">
       <div class="card-heading"><span class="square" aria-hidden="true"><span class="calicon"></span></span><h2 id="term-title" data-en="Academic calendar exam periods">学年暦の試験期間</h2></div>
@@ -936,7 +943,7 @@ const TimetableImage = (() => {
   return {render};
 })();
 
-const ui = Object.fromEntries(['drop','file','choose','download','save-image','image-panel','image-preview','timetable','image-error','language','status','preview','filter','metrics','events'].map(id => [id,document.getElementById(id)]));
+const ui = Object.fromEntries(['drop','upload-prompt','file','choose','download','save-image','image-panel','image-preview','timetable','image-error','language','status','preview','filter','metrics','events'].map(id => [id,document.getElementById(id)]));
 let events = [];
 let imageSchedule = null;
 let imageUrl = null;
@@ -973,15 +980,17 @@ const readingErrors = {
 };
 
 function updateStatus() {
-  ui.status.hidden = !statusEntry;
-  if (statusEntry) {
-    ui.status.textContent = statusEntry.format();
-    ui.status.classList.toggle('error',statusEntry.error);
-  }
+  const loaded = statusEntry?.state === 'loaded';
+  ui['upload-prompt'].hidden = Boolean(statusEntry);
+  ui.drop.classList.toggle('ready',loaded);
+  ui.status.textContent = statusEntry?.format() ?? '';
+  ui.status.classList.toggle('error',statusEntry?.state === 'error');
+  ui.choose.textContent = loaded ? t('別のファイルを選ぶ','Choose another file')
+    : profile.id === 'kindai' ? t('Excelを選択','Choose Excel file') : t('CSVを選択','Choose CSV');
 }
 
-function message(format,error = false) {
-  statusEntry = {format,error};
+function message(format,state = 'loading') {
+  statusEntry = {format,state};
   updateStatus();
 }
 
@@ -1089,7 +1098,7 @@ async function load(file) {
   const kindai = profile.id === 'kindai';
   const extension = kindai ? 'xlsx' : 'csv';
   if (!file.name.toLowerCase().endsWith(`.${extension}`)) {
-    return message(() => t(`拡張子が .${extension} のファイルを選択してください。`,`Choose a file with the .${extension} extension.`),true);
+    return message(() => t(`拡張子が .${extension} のファイルを選択してください。`,`Choose a file with the .${extension} extension.`),'error');
   }
   message(() => t('読み込み中…','Reading file…'));
   try {
@@ -1106,20 +1115,20 @@ async function load(file) {
       ` 学年暦に授業日がない曜日、または対象外の時限にある ${parsed.unsupported.length} 科目は .ics から除外しました。`,
       ` The .ics file omits ${parsed.unsupported.length} course(s) on unsupported days or periods.`
     ) : '';
-    if (!events.length && !imageSchedule) return message(() => t('出力できる履修授業がありませんでした。','No courses were available to export.')+warning(),true);
+    if (!events.length && !imageSchedule) return message(() => t('出力できる履修授業がありませんでした。','No courses were available to export.')+warning(),'error');
     if (events.length) {
       ui.filter.value = 'all';
       showEvents();
       ui.preview.hidden = false;
       ui.download.disabled = false;
     }
-    message(() => t(`${file.name} を読み込みました。`,`Loaded ${file.name}.`)+warning());
+    message(() => t(`${file.name} を読み込みました。`,`Loaded ${file.name}.`)+warning(),'loaded');
   } catch (error) {
     if (current !== revision) return;
     if (error instanceof TypeError) {
-      message(() => t('CSVの文字コードを読み取れませんでした。ポータルから出力したCSVを選択してください。','The CSV encoding could not be read. Choose the original CSV exported from the portal.'),true);
+      message(() => t('CSVの文字コードを読み取れませんでした。ポータルから出力したCSVを選択してください。','The CSV encoding could not be read. Choose the original CSV exported from the portal.'),'error');
     } else {
-      message(() => t(error.message,readingErrors[error.message] ?? 'The file could not be read.'),true);
+      message(() => t(error.message,readingErrors[error.message] ?? 'The file could not be read.'),'error');
     }
   }
 }
@@ -1178,7 +1187,7 @@ ui.drop.addEventListener('drop',event => {
   else if (files.length > 1) {
     revision++;
     resetOutputs();
-    message(() => t('ファイルを1つ選択してください。','Choose one file.'),true);
+    message(() => t('ファイルを1つ選択してください。','Choose one file.'),'error');
   }
 });
 function downloadCalendar() {
