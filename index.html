@@ -448,10 +448,10 @@ const Calendar = (() => {
     return {start,end,firstByWeekday};
   }
 
-  function makeEvents(slots,profile = hiroshima) {
+  function mergeMeetings(slots,profile) {
     const groups = new Map();
     for (const slot of slots) {
-      const key = JSON.stringify([slot.term,slot.day,slot.mode,slot.title,slot.room,slot.exam]);
+      const key = JSON.stringify([slot.term,slot.day,slot.mode,slot.title]);
       if (!groups.has(key)) groups.set(key,[]);
       groups.get(key).push(slot);
     }
@@ -459,31 +459,36 @@ const Calendar = (() => {
     for (const group of groups.values()) {
       const ordered = group.sort((a,b) => a.period-b.period);
       let meeting;
-      for (const slot of ordered) {
-        const [start,end] = profile.periods[slot.mode][slot.period-1].split('–');
-        if (meeting && slot.period === meeting.last + 1) {
-          meeting.end = end;
-          meeting.last = slot.period;
-        } else {
-          meeting = {...slot,start,end,last:slot.period};
+      for (const {term,day,mode,title,period,room} of ordered) {
+        const [start,end] = profile.periods[mode][period-1].split('–');
+        if (!meeting || period > meeting.last+1) {
+          meeting = {term,day,title,start,end,last:period,rooms:new Set()};
           meetings.push(meeting);
         }
+        meeting.end = end;
+        meeting.last = period;
+        if (room) meeting.rooms.add(room);
       }
     }
+    return meetings.map(({rooms,last,...meeting}) => ({...meeting,room:[...rooms].join(' / ')}));
+  }
+
+  function makeEvents(slots,profile = hiroshima) {
     const events = [];
-    const examTerms = new Set();
-    const examDates = profile.exams.map(entry => examSchedule(...entry));
-    for (const meeting of meetings) {
-      const {term,day,exam} = meeting;
+    for (const meeting of mergeMeetings(slots,profile)) {
+      const {term,day} = meeting;
       for (const value of profile.dates[term][day].split(' ')) {
         const date = compactDate(value);
         events.push({...meeting,date,kind:date === profile.conditionalDate ? 'conditional' : 'class'});
       }
-      if (exam) {
-        examTerms.add(term);
-        const date = examDates[term].firstByWeekday[day];
-        if (date) events.push({...meeting,date,kind:'exam'});
-      }
+    }
+    const examTerms = new Set();
+    const examDates = profile.exams.map(entry => examSchedule(...entry));
+    for (const meeting of mergeMeetings(slots.filter(slot => slot.exam),profile)) {
+      const {term,day} = meeting;
+      examTerms.add(term);
+      const date = examDates[term].firstByWeekday[day];
+      if (date) events.push({...meeting,date,kind:'exam'});
     }
     for (const term of examTerms) {
       const {start,end} = examDates[term];
