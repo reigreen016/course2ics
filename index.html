@@ -63,7 +63,9 @@ main { padding: 22px 0 28px; }
 .intro { display: flex; gap: 9px 20px; align-items: baseline; margin: 0 0 18px; padding: 11px 15px; border: 1px solid var(--line); border-left: 4px solid var(--blue); background: #fafcff; }
 .year { white-space: nowrap; color: var(--navy); font-weight: 550; font-size: .875rem; }
 .intro p { font-size: .94rem; color: var(--muted); }
-.layout { display: grid; grid-template-columns: minmax(0, 2.05fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+.layout { display: grid; grid-template-columns: minmax(0, 2.05fr) minmax(280px, 1fr); gap: 20px; }
+#convert { display: flex; flex-direction: column; }
+#convert .drop { flex: 1; }
 .card { background: var(--white); border: 1px solid var(--line); border-radius: 5px; padding: 17px; scroll-margin-top: 12px; min-width: 0; }
 .card-heading { display: flex; align-items: center; gap: 9px; min-height: 41px; padding: 8px 13px; margin: -17px -17px 17px; background: var(--blue); color: #fff; border-radius: 4px 4px 0 0; }
 .calendar-panel .card-heading { background: var(--navy); }
