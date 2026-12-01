@@ -341,6 +341,7 @@ const Calendar = (() => {
     if (year && year[1] !== '2026') throw new Error('このページは2026年度の学年暦に対応しています。2026年度のCSVを選択してください。');
     let current = null, columns = [], recognized = false;
     const slots = new Map(), imageSlots = new Map(), intensive = new Map(), unsupported = new Set();
+    const timetableTerms = new Set();
     let intensiveColumns = null;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -377,6 +378,7 @@ const Calendar = (() => {
       if (row.slice(1).filter(value => /^[月火水木金土日](?:曜(?:日)?)?$/.test(normalized(value))).length >= 5) {
         columns = row.map(value => normalized(value).match(/^([月火水木金土日])(?:曜(?:日)?)?$/)?.[1]);
         recognized = true;
+        for (const term of current.terms) timetableTerms.add(term);
         continue;
       }
       const match = label.replace(/\s/g,'').match(/^(夜(?:間)?)?(\d{1,2})時限$/);
@@ -413,7 +415,9 @@ const Calendar = (() => {
       i += 2;
     }
     if (!recognized && !intensiveColumns) throw new Error('ターム別の時間割が見つかりませんでした。ポータルから出力したCSVを選択してください。');
-    return {slots:[...slots.values()], imageSlots:[...imageSlots.values()], intensive:[...intensive.values()], unsupported:[...unsupported]};
+    const termSlots = [...imageSlots.values()];
+    const imageTerms = termSlots.length ? termSlots.map(slot => slot.term) : timetableTerms.size === 1 ? [...timetableTerms] : [];
+    return {slots:[...slots.values()],imageSlots:termSlots,imageTerms,intensive:[...intensive.values()],unsupported:[...unsupported]};
   }
 
   function compactDate(value) {
@@ -511,16 +515,14 @@ const Calendar = (() => {
     for (const byte of bytes) hash = BigInt.asUintN(64,(hash ^ BigInt(byte))*1099511628211n);
     return hash.toString(16);
   }
-  function calendarFilename(events,language = 'ja',profile = hiroshima) {
-    const terms = [...new Set(events.map(event => event.term))].sort((a,b) => a-b);
-    const labels = terms.map(term => profile.label(term,language));
-    if (language === 'en') {
-      const prefix = profile.id === 'kindai' ? 'kindai-course-calendar' : 'course-calendar';
-      const suffix = labels.map(label => label.toLowerCase().replaceAll(' ','-')).join('-and-');
-      return `${prefix}-2026-${suffix}.ics`;
-    }
-    const prefix = profile.id === 'kindai' ? '近畿大学-授業カレンダー' : '授業カレンダー';
-    return `${prefix}-2026-${labels.join('・')}.ics`;
+  function exportFilename(terms,language,profile,extension) {
+    const labels = [...new Set(terms)].sort((a,b) => a-b).map(term => profile.label(term,language));
+    const image = extension === 'png';
+    const english = language === 'en';
+    const university = profile.id === 'kindai' ? (english ? 'kindai-' : '近畿大学-') : '';
+    const name = english ? (image ? 'timetable' : 'course-calendar') : (image ? '時間割' : '授業カレンダー');
+    const suffix = english ? labels.map(label => label.toLowerCase().replaceAll(' ','-')).join('-and-') : labels.join('・');
+    return `${university}${name}-2026${suffix ? '-'+suffix : ''}.${extension}`;
   }
 
   function createIcs(events,language = 'ja',profile = hiroshima) {
@@ -558,7 +560,7 @@ const Calendar = (() => {
     lines.push('END:VCALENDAR');
     return lines.map(fold).join('\r\n')+'\r\n';
   }
-  return {decode,parseCsv,readSchedule,makeEvents,createIcs,calendarFilename,hiroshima};
+  return {decode,parseCsv,readSchedule,makeEvents,createIcs,exportFilename,hiroshima};
 })();
 
 const Kindai = (() => {
@@ -659,6 +661,7 @@ const Kindai = (() => {
     try { sheets = readWorkbook(buffer); }
     catch { throw new Error(message); }
     const slots = new Map(), imageSlots = new Map(), intensive = new Map(), unsupported = new Set();
+    const intensiveTerms = new Set();
     let recognized = false;
     for (const sheet of sheets) {
       const rows = [...sheet].sort((a,b)=>a[0]-b[0]);
@@ -703,13 +706,18 @@ const Kindai = (() => {
             const value = cells.get('C') ?? '';
             const title = value.match(/^[A-Za-z\d]{7,15}[\s　]+(.+)$/s)?.[1]?.trim();
             const room = cells.get(roomColumn) ?? '';
-            if (title) intensive.set(JSON.stringify([title,room]),{title,room});
+            if (title) {
+              intensive.set(JSON.stringify([title,room]),{title,room});
+              intensiveTerms.add(term);
+            }
           }
         }
       }
     }
     if (!recognized) throw new Error(message);
-    return {slots:[...slots.values()],imageSlots:[...imageSlots.values()],intensive:[...intensive.values()],unsupported:[...unsupported]};
+    const termSlots = [...imageSlots.values()];
+    const imageTerms = [...termSlots.map(slot => slot.term),...intensiveTerms];
+    return {slots:[...slots.values()],imageSlots:termSlots,imageTerms,intensive:[...intensive.values()],unsupported:[...unsupported]};
   }
 
   return {profile,readSchedule};
@@ -1171,7 +1179,7 @@ ui.drop.addEventListener('drop',event => {
 function downloadCalendar() {
   if (!events.length) return;
   const url = URL.createObjectURL(new Blob([Calendar.createIcs(events,lang,profile)],{type:'text/calendar;charset=utf-8'}));
-  download(url,Calendar.calendarFilename(events,lang,profile));
+  download(url,Calendar.exportFilename(events.map(event => event.term),lang,profile,'ics'));
   setTimeout(() => URL.revokeObjectURL(url),30000);
 }
 
@@ -1184,8 +1192,7 @@ ui['save-image'].addEventListener('click',async () => {
   ui['image-preview'].open = true;
   const url = await prepareImage();
   if (url && url === imageUrl) {
-    const filename = profile.id === 'kindai' ? t('近畿大学-時間割-2026.png','kindai-timetable-2026.png') : t('時間割-2026.png','timetable-2026.png');
-    download(url,filename);
+    download(url,Calendar.exportFilename(imageSchedule.imageTerms,lang,profile,'png'));
   }
 });
 applyUniversity();
